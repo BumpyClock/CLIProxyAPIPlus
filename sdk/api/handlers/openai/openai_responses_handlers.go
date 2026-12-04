@@ -1507,23 +1507,16 @@ func writeChatAsResponsesChunk(c *gin.Context, ctx context.Context, modelName st
 func (h *OpenAIResponsesAPIHandler) forwardChatAsResponsesStream(c *gin.Context, flusher http.Flusher, cancel func(error), data <-chan []byte, errs <-chan *interfaces.ErrorMessage, ctx context.Context, modelName string, originalResponsesJSON []byte, param *any) {
 	h.ForwardStream(c, flusher, cancel, data, errs, handlers.StreamForwardOptions{
 		WriteChunk: func(chunk []byte) {
-			outputs := responsesconverter.ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx, modelName, originalResponsesJSON, originalResponsesJSON, chunk, param)
-			for _, out := range outputs {
-				if len(out) == 0 {
-					continue
-				}
-				if bytes.HasPrefix(out, []byte("event:")) {
-					_, _ = c.Writer.Write([]byte("\n"))
-				}
-				recordResponsesSequenceFromConvertedOutput(c, out)
-				_, _ = c.Writer.Write(out)
-				_, _ = c.Writer.Write([]byte("\n"))
-			}
+			writeChatAsResponsesChunk(c, ctx, modelName, originalResponsesJSON, chunk, param)
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
 			writeResponsesTerminalError(c, errMsg)
 		},
 		WriteDone: func() {
+			// Chat executors may consume [DONE]. Finalize only after a finished choice.
+			if state, ok := (*param).(interface{ CanFinalizeResponseStream() bool }); ok && state.CanFinalizeResponseStream() {
+				writeChatAsResponsesChunk(c, ctx, modelName, originalResponsesJSON, []byte("data: [DONE]"), param)
+			}
 			_, _ = c.Writer.Write([]byte("\n"))
 		},
 	})
