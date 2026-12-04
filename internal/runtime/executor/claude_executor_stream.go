@@ -183,6 +183,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		// Cloaking and ensureCacheControl may push the total over 4 when the client
 		// already sends multiple cache_control blocks.
 		enforceCacheControlLimitDoc(doc, 4)
+		stripPromptCacheOptionsDoc(doc)
 
 		// Native selects the 1h cache pool only for OAuth credentials and pairs it with
 		// extended-cache-ttl-2025-04-11, which claudeCodeCLIBetas emits on exactly the
