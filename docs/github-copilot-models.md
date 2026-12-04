@@ -3,6 +3,11 @@
 Copilot model display names start with `GH `. Routing IDs are unchanged, including
 credential prefixes such as `copilot/gpt-6.1-sol`.
 
+Pi can use its normal Responses API for `copilot/gemini-4-neon`. The proxy
+translates the request to Copilot's `/chat/completions` and translates the reply
+back to Responses, including streaming replies. For upstream routing, the proxy
+prefers endpoints advertised by Copilot over its static model definitions.
+
 When Copilot's built-in definitions lack reasoning metadata, discovery fills it
 from an exact model ID in the current canonical Codex client catalog, then the
 static model catalog. Existing Copilot reasoning restrictions take precedence.

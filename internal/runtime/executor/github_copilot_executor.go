@@ -116,7 +116,7 @@ func (e *GitHubCopilotExecutor) Execute(ctx context.Context, auth *cliproxyauth.
 	defer reporter.trackFailure(ctx, &err)
 
 	from := opts.SourceFormat
-	useResponses := useGitHubCopilotResponsesEndpoint(from, req.Model)
+	useResponses := useGitHubCopilotResponsesEndpoint(from, req.Model, auth.Prefix)
 	to := sdktranslator.FromString("openai")
 	if useResponses {
 		to = sdktranslator.FromString("openai-response")
@@ -254,7 +254,7 @@ func (e *GitHubCopilotExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 	defer reporter.trackFailure(ctx, &err)
 
 	from := opts.SourceFormat
-	useResponses := useGitHubCopilotResponsesEndpoint(from, req.Model)
+	useResponses := useGitHubCopilotResponsesEndpoint(from, req.Model, auth.Prefix)
 	to := sdktranslator.FromString("openai")
 	if useResponses {
 		to = sdktranslator.FromString("openai-response")
@@ -374,7 +374,12 @@ func (e *GitHubCopilotExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 			if bytes.HasPrefix(line, dataTag) {
 				data := bytes.TrimSpace(line[5:])
 				if bytes.Equal(data, []byte("[DONE]")) {
-					continue
+					if useResponses || from != sdktranslator.FormatOpenAIResponse {
+						continue
+					}
+					// Chat's terminator makes the translator emit response.completed.
+					terminalResponse = true
+					reporter.ensurePublished(ctx)
 				}
 				if useResponses {
 					if ojson.ValidBytes(data) {
@@ -818,18 +823,24 @@ func normalizeGitHubCopilotReasoningField(data []byte) []byte {
 	return data
 }
 
-func useGitHubCopilotResponsesEndpoint(sourceFormat sdktranslator.Format, model string) bool {
-	if sourceFormat.String() == "openai-response" {
-		return true
-	}
+func useGitHubCopilotResponsesEndpoint(sourceFormat sdktranslator.Format, model, prefix string) bool {
 	baseModel := strings.ToLower(thinking.ParseSuffix(model).ModelName)
-	if info := registry.GetGlobalRegistry().GetModelInfo(baseModel, githubCopilotAuthType); info != nil {
-		return len(info.SupportedEndpoints) > 0 && !containsEndpoint(info.SupportedEndpoints, githubCopilotChatPath) && containsEndpoint(info.SupportedEndpoints, githubCopilotResponsesPath)
+	reg := registry.GetGlobalRegistry()
+	var info *registry.ModelInfo
+	if prefix != "" {
+		info = reg.GetModelInfo(prefix+"/"+baseModel, githubCopilotAuthType)
 	}
-	if info := lookupGitHubCopilotStaticModelInfo(baseModel); info != nil {
-		return len(info.SupportedEndpoints) > 0 && !containsEndpoint(info.SupportedEndpoints, githubCopilotChatPath) && containsEndpoint(info.SupportedEndpoints, githubCopilotResponsesPath)
+	if info == nil {
+		info = reg.GetModelInfo(baseModel, githubCopilotAuthType)
 	}
-	return strings.Contains(baseModel, "codex")
+	if info == nil || len(info.SupportedEndpoints) == 0 {
+		info = lookupGitHubCopilotStaticModelInfo(baseModel)
+	}
+	preferResponses := sourceFormat == sdktranslator.FormatOpenAIResponse
+	if info != nil && len(info.SupportedEndpoints) > 0 {
+		return slices.Contains(info.SupportedEndpoints, githubCopilotResponsesPath) && (preferResponses || !slices.Contains(info.SupportedEndpoints, githubCopilotChatPath))
+	}
+	return preferResponses || strings.Contains(baseModel, "codex")
 }
 
 func lookupGitHubCopilotStaticModelInfo(model string) *registry.ModelInfo {
@@ -839,10 +850,6 @@ func lookupGitHubCopilotStaticModelInfo(model string) *registry.ModelInfo {
 		}
 	}
 	return nil
-}
-
-func containsEndpoint(endpoints []string, endpoint string) bool {
-	return slices.Contains(endpoints, endpoint)
 }
 
 // flattenAssistantContent converts assistant message content from array format
@@ -1655,6 +1662,10 @@ func FetchGitHubCopilotModels(ctx context.Context, auth *cliproxyauth.Auth, cfg 
 			m.Description = entry.ID + " via GitHub Copilot"
 			m.ContextLength = defaultCopilotContextLength
 			m.MaxCompletionTokens = defaultCopilotMaxCompletionTokens
+		}
+
+		if len(entry.SupportedEndpoints) > 0 {
+			m.SupportedEndpoints = entry.SupportedEndpoints
 		}
 
 		// Prefer per-account API limits over static defaults. max_prompt_tokens

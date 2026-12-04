@@ -1002,6 +1002,18 @@ func GetGitHubCopilotModels() []*ModelInfo {
 			Thinking:            &ThinkingSupport{Levels: []string{"low", "medium", "high"}},
 		},
 		{
+			ID:                  "gemini-4-neon",
+			Object:              "model",
+			Created:             now,
+			OwnedBy:             "github-copilot",
+			Type:                "github-copilot",
+			DisplayName:         "Gemini 4 Neon",
+			Description:         "Google Gemini 4 Neon via GitHub Copilot",
+			ContextLength:       983040,
+			MaxCompletionTokens: 65536,
+			SupportedEndpoints:  []string{"/chat/completions"},
+		},
+		{
 			ID:                  "gemini-2.5-pro",
 			Object:              "model",
 			Created:             now,
