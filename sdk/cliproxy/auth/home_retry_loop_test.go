@@ -100,6 +100,13 @@ func TestManagerExecuteHomeStopsWhenDispatchRepeatsTriedAuth(t *testing.T) {
 }
 
 func TestManagerExecuteStreamHomeRejectsMetadataExcludedAuthWhenRepeated(t *testing.T) {
+	for _, key := range []string{ExcludedAuthIDsMetadataKey, "request_excluded_auth_ids"} {
+		t.Run(key, func(t *testing.T) { assertHomeStreamRejectsExcludedAuth(t, key) })
+	}
+}
+
+func assertHomeStreamRejectsExcludedAuth(t *testing.T, key string) {
+	t.Helper()
 	dispatcher := &repeatedHomeAuthDispatcher{}
 	oldCurrentHomeDispatcher := currentHomeDispatcher
 	currentHomeDispatcher = func() homeAuthDispatcher {
@@ -120,7 +127,7 @@ func TestManagerExecuteStreamHomeRejectsMetadataExcludedAuthWhenRepeated(t *test
 
 	opts := cliproxyexecutor.Options{
 		Metadata: map[string]any{
-			ExcludedAuthIDsMetadataKey: []string{"home-auth-1"},
+			key: []string{"home-auth-1"},
 		},
 	}
 	_, err := manager.ExecuteStream(ctx, []string{"home-loop-test"}, cliproxyexecutor.Request{Model: "gemini-3.5-flash-low"}, opts)

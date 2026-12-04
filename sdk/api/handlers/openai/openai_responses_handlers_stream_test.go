@@ -1,8 +1,9 @@
 package openai
 
 import (
-	"bytes"
 	"errors"
+
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"

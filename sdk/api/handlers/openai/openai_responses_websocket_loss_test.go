@@ -1518,7 +1518,7 @@ func (d *websocketTwoAuthHomeDispatcher) RPopAuthWithConstraints(_ context.Conte
 	return []byte(`{"error":{"code":"request_retry_exceeded","message":"no more auths"}}`), nil
 }
 
-func TestBuildResponsesWebsocketErrorPayloadSuppressesStaleRetryAfterWhenTrustedDeadlineHasNoHeader(t *testing.T) {
+func TestOpenAIErrorResponsesSuppressStaleRetryAfterWhenTrustedDeadlineHasNoHeader(t *testing.T) {
 	zero := time.Duration(0)
 	positive := 256 * time.Second
 	dispatcher := &websocketTwoAuthHomeDispatcher{authIDs: []string{"home-a", "home-b"}}
@@ -1564,20 +1564,38 @@ func TestBuildResponsesWebsocketErrorPayloadSuppressesStaleRetryAfterWhenTrusted
 		t.Fatalf("expected empty SafeResponseHeaders Retry-After, got %q", got)
 	}
 
-	payload, errBuild := buildResponsesWebsocketErrorPayload(&interfaces.ErrorMessage{
+	errMsg := &interfaces.ErrorMessage{
 		StatusCode: http.StatusTooManyRequests,
 		Error:      chunk.Err,
 		Addon:      http.Header{"Retry-After": {"30"}, "X-Request-Id": {"req-1"}},
+	}
+	t.Run("websocket", func(t *testing.T) {
+		payload, errBuild := buildResponsesWebsocketErrorPayload(errMsg)
+		if errBuild != nil {
+			t.Fatalf("buildResponsesWebsocketErrorPayload() error = %v", errBuild)
+		}
+		if got := ojson.GetBytesNoCopy(payload, "headers.Retry-After").String(); got != "" {
+			t.Fatalf("stale Addon Retry-After leaked into WebSocket error: %q (%s)", got, payload)
+		}
+		if got := ojson.GetBytesNoCopy(payload, "headers.X-Request-Id").String(); got != "req-1" {
+			t.Fatalf("headers.X-Request-Id = %q, want req-1 (%s)", got, payload)
+		}
 	})
-	if errBuild != nil {
-		t.Fatalf("buildResponsesWebsocketErrorPayload() error = %v", errBuild)
-	}
-	if got := ojson.GetBytesNoCopy(payload, "headers.Retry-After").String(); got != "" {
-		t.Fatalf("stale Addon Retry-After leaked into websocket error payload: %q (%s)", got, payload)
-	}
-	if got := ojson.GetBytesNoCopy(payload, "headers.X-Request-Id").String(); got != "req-1" {
-		t.Fatalf("headers.X-Request-Id = %q, want req-1 (%s)", got, payload)
-	}
+	t.Run("http", func(t *testing.T) {
+		base := handlers.NewBaseAPIHandlers(&config.SDKConfig{PassthroughHeaders: true}, manager)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		NewOpenAIResponsesAPIHandler(base).WriteErrorResponse(c, sanitizeResponsesInitialErrorMessage(errMsg))
+		if recorder.Code != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want 429", recorder.Code)
+		}
+		if got := recorder.Header().Get("Retry-After"); got != "" {
+			t.Fatalf("stale Addon Retry-After leaked into HTTP error: %q", got)
+		}
+		if got := recorder.Header().Get("X-Request-Id"); got != "req-1" {
+			t.Fatalf("X-Request-Id = %q, want req-1", got)
+		}
+	})
 }
 
 func TestResponsesWebsocketSameSessionLaterCreate429FailoverToAlternativeCredential(t *testing.T) {

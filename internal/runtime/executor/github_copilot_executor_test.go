@@ -69,33 +69,27 @@ func TestGitHubCopilotNormalizeModel_StripsSuffix(t *testing.T) {
 	}
 }
 
-func TestUseGitHubCopilotResponsesEndpoint_OpenAIResponseSource(t *testing.T) {
-	t.Parallel()
-	if !useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai-response"), "claude-3-5-sonnet") {
-		t.Fatal("expected openai-response source to use /responses")
-	}
-}
-
-func TestUseGitHubCopilotResponsesEndpoint_CodexModel(t *testing.T) {
-	t.Parallel()
-	if !useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "gpt-5-codex") {
-		t.Fatal("expected codex model to use /responses")
-	}
-}
-
-func TestUseGitHubCopilotResponsesEndpoint_RegistryResponsesOnlyModel(t *testing.T) {
-	// Not parallel: shares global model registry with DynamicRegistryWinsOverStatic.
-	if !useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "gpt-5.4") {
-		t.Fatal("expected responses-only registry model to use /responses")
-	}
-	if !useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "gpt-5.4-mini") {
-		t.Fatal("expected responses-only registry model to use /responses")
+func TestUseGitHubCopilotResponsesEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		model, source string
+		wantResponses bool
+	}{
+		{"gemini-4-neon(high)", "openai-response", false},
+		{"gpt-4o", "openai-response", true},
+		{"gpt-4o", "openai", false},
+		{"gpt-5.4", "openai", true},
+		{"gpt-5.4-mini", "openai", true},
+		{"unknown-model", "openai-response", true},
+		{"unknown-model", "openai", false},
+		{"unknown-codex", "openai", true},
+	} {
+		if got := useGitHubCopilotResponsesEndpoint(sdktranslator.FromString(tc.source), tc.model, ""); got != tc.wantResponses {
+			t.Errorf("%s from %s: use Responses = %t, want %t", tc.model, tc.source, got, tc.wantResponses)
+		}
 	}
 }
 
 func TestUseGitHubCopilotResponsesEndpoint_DynamicRegistryWinsOverStatic(t *testing.T) {
-	// Not parallel: mutates global model registry, conflicts with RegistryResponsesOnlyModel.
-
 	reg := registry.GetGlobalRegistry()
 	clientID := "github-copilot-test-client"
 	reg.RegisterClient(clientID, "github-copilot", []*registry.ModelInfo{
@@ -104,25 +98,18 @@ func TestUseGitHubCopilotResponsesEndpoint_DynamicRegistryWinsOverStatic(t *test
 			SupportedEndpoints: []string{"/chat/completions", "/responses"},
 		},
 		{
-			ID:                 "gpt-5.4-mini",
-			SupportedEndpoints: []string{"/chat/completions", "/responses"},
+			ID:                 "copilot/gpt-5.4",
+			SupportedEndpoints: []string{"/chat/completions"},
 		},
 	})
 	defer reg.UnregisterClient(clientID)
 
-	if useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "gpt-5.4") {
+	if useGitHubCopilotResponsesEndpoint(sdktranslator.FormatOpenAI, "gpt-5.4", "") {
 		t.Fatal("expected dynamic registry definition to take precedence over static fallback")
 	}
 
-	if useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "gpt-5.4-mini") {
-		t.Fatal("expected dynamic registry definition to take precedence over static fallback")
-	}
-}
-
-func TestUseGitHubCopilotResponsesEndpoint_DefaultChat(t *testing.T) {
-	t.Parallel()
-	if useGitHubCopilotResponsesEndpoint(sdktranslator.FromString("openai"), "claude-3-5-sonnet") {
-		t.Fatal("expected default openai source with non-codex model to use /chat/completions")
+	if useGitHubCopilotResponsesEndpoint(sdktranslator.FormatOpenAIResponse, "gpt-5.4", "copilot") {
+		t.Fatal("expected prefixed chat-only route to take precedence over bare model")
 	}
 }
 
@@ -951,6 +938,61 @@ func TestCopilotModelEntry_Limits(t *testing.T) {
 			}
 			if tt.wantContext > 0 && limits.MaxContextWindowTokens != tt.wantContext {
 				t.Errorf("MaxContextWindowTokens = %d, want %d", limits.MaxContextWindowTokens, tt.wantContext)
+			}
+		})
+	}
+}
+
+func TestGitHubCopilotNeonResponsesOverChat(t *testing.T) {
+	const model = "gemini-4-neon"
+	var terminator string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.Error(w, "model gemini-4-neon does not support Responses API", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || ojson.GetBytes(body, "model").String() != model || ojson.GetBytes(body, "messages.0.content").String() != "Hello" || ojson.GetBytes(body, "input").Exists() {
+			t.Errorf("expected translated Chat request, got %s (%v)", body, err)
+		}
+		if ojson.GetBytes(body, "stream").Bool() {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\n"+terminator)
+			return
+		}
+		fmt.Fprint(w, `{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	e := NewGitHubCopilotExecutor(&config.Config{})
+	e.cache["test-token"] = &cachedAPIToken{token: "test-api-token", apiEndpoint: server.URL, expiresAt: time.Now().Add(time.Hour)}
+	auth := &cliproxyauth.Auth{Prefix: "copilot", Metadata: map[string]any{"access_token": "test-token"}}
+	req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"model":"copilot/gemini-4-neon","input":[{"type":"message","role":"user","content":"Hello"}]}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, OriginalRequest: req.Payload}
+	t.Run("nonstream", func(t *testing.T) {
+		resp, err := e.Execute(t.Context(), auth, req, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ojson.GetBytes(resp.Payload, "output.0.content.0.text").String() != "OK" {
+			t.Fatalf("expected Responses output text, got %s", resp.Payload)
+		}
+	})
+	for _, tc := range []struct{ name, tail string }{{"explicit done", "data: [DONE]\n\n"}, {"clean EOF after stop", ""}} {
+		terminator = tc.tail
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := e.ExecuteStream(t.Context(), auth, req, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events strings.Builder
+			for chunk := range stream.Chunks {
+				if chunk.Err != nil {
+					t.Fatal(chunk.Err)
+				}
+				events.Write(chunk.Payload)
+			}
+			if !strings.Contains(events.String(), `"delta":"OK"`) || strings.Count(events.String(), `"type":"response.completed"`) != 1 {
+				t.Fatalf("incomplete Responses stream: %s", events.String())
 			}
 		})
 	}

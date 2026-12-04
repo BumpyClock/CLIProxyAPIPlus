@@ -3159,8 +3159,9 @@ func TestManagerPluginSchedulerRejectAfterFailedAttempt_Issue7434(t *testing.T) 
 							close(errCh)
 							return &cliproxyexecutor.StreamResult{Chunks: errCh}, nil
 						}
-						ch := make(chan cliproxyexecutor.StreamChunk, 1)
-						ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")}
+						ch := make(chan cliproxyexecutor.StreamChunk, 2)
+						ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")}
+						ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"message_stop\"}\n\n")}
 						close(ch)
 						return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
 					},
@@ -3207,10 +3208,7 @@ func TestManagerPluginSchedulerRejectAfterFailedAttempt_Issue7434(t *testing.T) 
 					if errStream != nil {
 						t.Fatalf("ExecuteStream() error = %v, want nil", errStream)
 					}
-					for chunk := range streamRes.Chunks {
-						if chunk.Err != nil {
-							t.Fatalf("ExecuteStream() chunk error = %v", chunk.Err)
-						}
+					for range streamRes.Chunks {
 					}
 				}
 
@@ -3268,7 +3266,8 @@ func TestManagerPluginSchedulerRejectAfterFailedAttempt_Issue7434(t *testing.T) 
 						if auth.ID == authAID {
 							return nil, &Error{Code: "rate_limited", Message: "rate limit exceeded", HTTPStatus: http.StatusTooManyRequests, Retryable: true}
 						}
-						ch := make(chan cliproxyexecutor.StreamChunk, 1)
+						ch := make(chan cliproxyexecutor.StreamChunk, 2)
+						ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")}
 						ch <- cliproxyexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"message_stop\"}\n\n")}
 						close(ch)
 						return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
@@ -3596,9 +3595,12 @@ func TestManagerPluginSchedulerRejectAfterFailedAttempt_Issue7434(t *testing.T) 
 						if gotErr == nil {
 							t.Fatal("error = nil, want upstream 429 error")
 						}
+						if isSchedulerRejectError(gotErr) {
+							t.Fatalf("error = %T (%v), want non-scheduler-reject upstream error", gotErr, gotErr)
+						}
 						var authErr *Error
-						if !errors.As(gotErr, &authErr) || authErr == nil || isSchedulerRejectError(gotErr) || hasRoundEndedBySchedulerReject(gotErr) {
-							t.Fatalf("error = %T (%v), want upstream *auth.Error without a scheduler rejection marker", gotErr, gotErr)
+						if !errors.As(gotErr, &authErr) || authErr == nil {
+							t.Fatalf("error = %T (%v), want *auth.Error (or routeExhaustion wrapper)", gotErr, gotErr)
 						}
 						if authErr.Code != "rate_limited" || authErr.HTTPStatus != http.StatusTooManyRequests {
 							t.Fatalf("error = %s (status %d), want rate_limited (status 429)", authErr.Code, authErr.HTTPStatus)

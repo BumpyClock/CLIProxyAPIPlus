@@ -200,33 +200,32 @@ func TestOuterRetryExclusions_FailedAuth_FallbackToHealthyNextAuth(t *testing.T)
 func TestOuterRetryExclusions_PreservesCallerSuppliedExclusions(t *testing.T) {
 	exec := newOuterRetryTestExecutor()
 	exec.failFirstN = 1
-	manager, ids, model := newOuterRetryTestManager(t, exec, 3, false)
+	manager, ids, model := newOuterRetryTestManager(t, exec, 4, false)
 
 	req := cliproxyexecutor.Request{Model: model}
 	opts := cliproxyexecutor.Options{
 		Metadata: map[string]any{
-			cliproxyexecutor.ExcludedAuthIDsMetadataKey: map[string]struct{}{
-				ids[0]: {},
-			},
+			cliproxyexecutor.ExcludedAuthIDsMetadataKey: map[string]bool{ids[0]: true, ids[2]: false},
+			"request_excluded_auth_ids":                 []any{ids[1], 42},
 		},
 	}
 
 	resp, err := manager.Execute(context.Background(), []string{"claude"}, req, opts)
 	if err != nil {
-		t.Fatalf("Execute() error = %v, expected success on third auth", err)
+		t.Fatalf("Execute() error = %v, expected healthy non-excluded auth", err)
 	}
 	if string(resp.Payload) == "" {
 		t.Fatal("Execute() returned empty payload")
 	}
 
 	exec.mu.Lock()
-	c0 := exec.executeCalls[ids[0]]
-	total := exec.totalCalls
-	exec.mu.Unlock()
-
-	if c0 != 0 {
-		t.Fatalf("caller-excluded auth executed %d times, want 0", c0)
+	defer exec.mu.Unlock()
+	for _, id := range ids[:2] {
+		if calls := exec.executeCalls[id]; calls != 0 {
+			t.Fatalf("caller-excluded auth %q executed %d times, want 0", id, calls)
+		}
 	}
+	total := exec.totalCalls
 	if total != 2 {
 		t.Fatalf("total execute calls = %d, want 2", total)
 	}

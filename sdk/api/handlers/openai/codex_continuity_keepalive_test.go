@@ -1047,7 +1047,7 @@ func (e *gatedSSEResponsesExecutor) ExecuteStream(ctx context.Context, _ *coreau
 	ch <- coreexecutor.StreamChunk{Payload: []byte(`data: {"type":"response.created","response":{"id":"resp_sse_outer"}}
 
 `)}
-	ch <- coreexecutor.StreamChunk{Payload: []byte(`data: {"type":"response.output_text.delta","delta":"hello"}
+	ch <- coreexecutor.StreamChunk{Payload: []byte(`data: {"type":"response.output_text.delta","delta":"ok"}
 
 `)}
 	go func() {

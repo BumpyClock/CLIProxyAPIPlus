@@ -444,6 +444,23 @@ func sendResponsesViaChatPeekRequest(t *testing.T, body string, executor *peekSt
 	return recorder
 }
 
+func TestResponsesViaChatFinalizesCleanEOFOnlyAfterFinishReason(t *testing.T) {
+	for _, tc := range []struct{ reason, terminal string }{{"stop", "response.completed"}, {"length", "response.incomplete"}, {"", ""}} {
+		rec := sendResponsesViaChatPeekRequest(t, `{"model":"peek-resp-model","stream":true,"input":"hi"}`, &peekStreamExecutor{
+			payload: `data: {"id":"chatcmpl-test","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"` + tc.reason + `"}]}`,
+		})
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, "event: response.output_text.delta") {
+			t.Fatalf("unexpected stream %d: %s", rec.Code, body)
+		}
+		for _, event := range []string{"response.completed", "response.incomplete"} {
+			if got := strings.Count(body, "event: "+event+"\n"); got > 1 || (got == 1) != (tc.terminal == event) {
+				t.Errorf("finish_reason %q: got %d %s events", tc.reason, got, event)
+			}
+		}
+	}
+}
+
 // TestResponsesViaChatPeekConsumesBufferedPendingError exercises the peek
 // close path reached when a /v1/responses streaming request is routed through
 // the OpenAI chat endpoint.

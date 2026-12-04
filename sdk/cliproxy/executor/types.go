@@ -40,8 +40,12 @@ const GenerateMetadataKey = "generate"
 const (
 	// PinnedAuthMetadataKey locks execution to a specific auth ID.
 	PinnedAuthMetadataKey = "pinned_auth_id"
+	// ExcludedAuthIDsMetadataKey excludes specific auth IDs from selection for the current attempt.
+	// Provide a list of IDs, a set, or a map with true for each excluded ID.
+	ExcludedAuthIDsMetadataKey = "excluded_auth_ids"
 	// SelectionExcludedAuthIDsMetadataKey excludes caller-specified auth IDs from selection.
-	SelectionExcludedAuthIDsMetadataKey = "excluded_auth_ids"
+	// Deprecated: Use ExcludedAuthIDsMetadataKey.
+	SelectionExcludedAuthIDsMetadataKey = ExcludedAuthIDsMetadataKey
 	// SelectionIDMetadataKey stores the per-selection ID generated for a plugin scheduler pick.
 	SelectionIDMetadataKey = "selection_id"
 	// SelectedAuthMetadataKey stores the auth ID selected by the scheduler.
@@ -90,10 +94,6 @@ const (
 	LCPMinPrefixLengthMetadataKey = "lcp_min_prefix_length"
 	// CallerScopeMetadataKey isolates inferred session identities between downstream callers.
 	CallerScopeMetadataKey = "caller_scope"
-	// ExcludedAuthIDsMetadataKey carries the set of auth IDs that already failed
-	// (429/5xx/empty) within the current request and must never be re-selected
-	// for the remainder of that request. Value is map[string]struct{} or []string.
-	ExcludedAuthIDsMetadataKey = "request_excluded_auth_ids"
 	// SessionAffinityProviderMetadataKey carries the affinity selection namespace
 	// (provider string, e.g. the literal "mixed" pool key) used by SessionAffinitySelector.Pick,
 	// so OnResult keys the session cache identically to how selection read it.
@@ -103,6 +103,9 @@ const (
 	// executor/model-pool/home upstream rewrite, so OnResult keys the session cache
 	// identically to how selection read it.
 	SessionAffinityModelMetadataKey = "session_affinity_model"
+	// CrossAccountFailoverMetadataKey indicates that the current execution attempt failed over
+	// to a different credential than the session's previously bound or attempted auth.
+	CrossAccountFailoverMetadataKey = "cross_account_failover"
 )
 
 // Request encapsulates the translated payload that will be sent to a provider executor.
@@ -155,6 +158,11 @@ type RequestAfterAuthInterceptResponse struct {
 	ClearHeaders []string
 	// Terminate prevents the selected executor from receiving the request.
 	Terminate bool
+	// TerminateScope narrows Terminate for after-auth interceptors.
+	// Empty or "request" terminates the whole request; "credential" refuses only
+	// the selected credential for this request so selection continues with the
+	// next candidate. Unknown values behave as "request".
+	TerminateScope string
 	// StatusCode is the downstream HTTP status used when Terminate is true.
 	StatusCode int
 	// ResponseHeaders contains downstream response headers used when Terminate is true.
@@ -234,11 +242,18 @@ type Options struct {
 	OriginalRequest []byte
 	// SourceFormat identifies the inbound schema.
 	SourceFormat sdktranslator.Format
+	// AntigravityNativeSafetyEnums identifies native AICode numeric safety categories
+	// for SDK callers providing FormatAntigravity. Set it only when the producer
+	// is known to use the AICode schema, not for Vertex or mixed-format input.
+	AntigravityNativeSafetyEnums bool
 	// ResponseFormat identifies the downstream response schema.
 	// Empty means responses should use SourceFormat for backward compatibility.
 	ResponseFormat sdktranslator.Format
 	// Metadata carries extra execution hints shared across selection and executors.
 	Metadata map[string]any
+	// WebsocketCallerScope records frontend authentication before Home dispatch updates
+	// the usage identity. An empty captured scope delegates to the forwarded credentials.
+	WebsocketCallerScope *string
 	// RequestBeforeAuthInterceptor runs before after-auth interception on bound follow-up turns.
 	RequestBeforeAuthInterceptor RequestBeforeAuthInterceptor
 	// RequestAfterAuthInterceptor runs after credential selection and before executor translation.

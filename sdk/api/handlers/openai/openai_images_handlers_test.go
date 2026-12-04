@@ -25,6 +25,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 func performImagesEndpointRequest(t *testing.T, endpointPath string, contentType string, body io.Reader, handler gin.HandlerFunc) *httptest.ResponseRecorder {
@@ -1325,6 +1326,87 @@ func (e *rawImageStreamTestExecutor) CountTokens(context.Context, *coreauth.Auth
 
 func (e *rawImageStreamTestExecutor) HttpRequest(context.Context, *coreauth.Auth, *http.Request) (*http.Response, error) {
 	return nil, &coreauth.Error{Code: "not_implemented", Message: "HttpRequest not implemented"}
+}
+
+type dropImageBootstrapHost struct{ issue6332LifecycleHost }
+
+func (*dropImageBootstrapHost) HasStreamInterceptors() bool { return true }
+
+func (*dropImageBootstrapHost) InterceptStreamChunk(_ context.Context, req pluginapi.StreamChunkInterceptRequest) pluginapi.StreamChunkInterceptResponse {
+	return pluginapi.StreamChunkInterceptResponse{DropChunk: req.ChunkIndex >= 0}
+}
+
+func TestImagesBootstrapFailureAfterKeepAliveRemainsSSE(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const model = "image-bootstrap-failure"
+	for _, tc := range []struct {
+		name   string
+		stream func(*OpenAIAPIHandler, *gin.Context, []byte)
+	}{
+		{"routed", func(h *OpenAIAPIHandler, c *gin.Context, body []byte) { h.streamRoutedImages(c, body, model) }},
+		{"compat", func(h *OpenAIAPIHandler, c *gin.Context, body []byte) { h.streamOpenAICompatImages(c, body, model) }},
+		{"responses", func(h *OpenAIAPIHandler, c *gin.Context, body []byte) {
+			h.streamImagesFromResponses(c, body, "b64_json", "image_generation")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			tick := make(chan time.Time)
+			completions := make(chan pluginapi.RequestCompletion, 1)
+			calls := 0
+			restore := handlers.SetStreamingKeepAliveTickerFactoryForTest(func(time.Duration) (<-chan time.Time, func()) {
+				calls++
+				if calls == 2 {
+					// Force both stream channels to be ready when the handler starts its peek.
+					select {
+					case <-completions:
+					case <-ctx.Done():
+						t.Fatal("timed out waiting for bootstrap failure")
+					}
+				}
+				return tick, func() {}
+			})
+			defer restore()
+
+			chunks := make(chan coreexecutor.StreamChunk, 2)
+			executor := &rawImageStreamTestExecutor{provider: "image-bootstrap-test", chunks: chunks}
+			manager := coreauth.NewManager(nil, nil, nil)
+			manager.RegisterExecutor(executor)
+			auth := &coreauth.Auth{ID: model, Provider: executor.Identifier(), Status: coreauth.StatusActive}
+			if _, err := manager.Register(context.Background(), auth); err != nil {
+				t.Fatal(err)
+			}
+			reg := registry.GetGlobalRegistry()
+			reg.RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})
+			t.Cleanup(func() { reg.UnregisterClient(auth.ID) })
+			base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{
+				Streaming: sdkconfig.StreamingConfig{KeepAliveSeconds: 10, SendKeepAliveBeforeFT: true},
+			}, manager)
+			base.SetPluginHost(&dropImageBootstrapHost{issue6332LifecycleHost{completions: completions}})
+			h := NewOpenAIAPIHandler(base)
+			go func() {
+				defer close(chunks)
+				select {
+				case tick <- time.Now():
+					chunks <- coreexecutor.StreamChunk{Payload: []byte("data: {\"type\":\"response.created\"}\n\n")}
+					chunks <- coreexecutor.StreamChunk{Err: errors.New("image upstream failure: api_key=synthetic-test-only")}
+				case <-ctx.Done():
+				}
+			}()
+			c, recorder, _ := imagesPeekRecorder(t)
+			c.Request = c.Request.WithContext(ctx)
+			tc.stream(h, c, []byte(`{"model":"image-bootstrap-failure","prompt":"x","stream":true}`))
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "text/event-stream" ||
+				!strings.HasPrefix(body, ": keep-alive\n\nevent: error\ndata: ") || !strings.HasSuffix(body, "\n\n") {
+				t.Fatalf("want heartbeat then SSE error, got status=%d headers=%v body=%q", recorder.Code, recorder.Header(), body)
+			}
+			if strings.Contains(body, "synthetic-test-only") || !strings.Contains(body, "[REDACTED]") {
+				t.Fatalf("expected sanitized error, got %q", body)
+			}
+		})
+	}
 }
 
 func TestImagesStreamKeepAliveDoesNotSplitCompletedEventMidLine_Issue7330(t *testing.T) {

@@ -552,6 +552,11 @@ func hasAuthenticationErrorBody(err error) bool {
 				return true
 			}
 		}
+		for _, path := range []string{"error.status", "status", "response.error.status", "body.error.status"} {
+			if status := strings.ToLower(strings.TrimSpace(ojson.Get(body, path).String())); status == "unauthenticated" {
+				return true
+			}
+		}
 		return false
 	})
 }

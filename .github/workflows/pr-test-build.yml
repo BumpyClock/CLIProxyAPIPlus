@@ -1,7 +1,8 @@
 name: pr-test-build
 run-name: >-
   sync-validation ref=${{ inputs.ref || github.head_ref || github.ref_name }}
-  head_sha=${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+  head_sha=${{ inputs.head_sha || github.event.pull_request.head.sha
+  || github.sha }}
   sync_pr=${{ inputs.sync_pr || github.event.pull_request.number || 'none' }}
   upstream_sha=${{ inputs.upstream_sha || 'none' }}
 
@@ -31,7 +32,6 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  MODELS_REPOSITORY_REF: a65f8d3e67fb8f7885b0331cbe40669e5b9359d7
 
 jobs:
   build:
@@ -40,17 +40,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+          ref: >-
+            ${{ inputs.head_sha || github.event.pull_request.head.sha
+            || github.sha }}
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
           cache: true
-      - name: Refresh models catalog
-        run: bash .github/scripts/refresh-model-catalogs.sh
+      - name: Validate models catalog
+        run: >-
+          go run ./cmd/validate_codex_models
+          --file internal/registry/models/codex_client_models.json
       - name: Build
         run: go build ./cmd/server
       - name: Test Go plugin examples
         run: bash .github/scripts/verify-go-plugin-examples.sh
       - name: Test
-        run: go test ./...
+        # Avoid cross-package socket and CPU contention on two-core runners.
+        run: go test -p 1 ./...
