@@ -945,6 +945,7 @@ func TestCopilotModelEntry_Limits(t *testing.T) {
 
 func TestGitHubCopilotNeonResponsesOverChat(t *testing.T) {
 	const model = "gemini-4-neon"
+	var terminator string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat/completions" {
 			http.Error(w, "model gemini-4-neon does not support Responses API", http.StatusBadRequest)
@@ -956,7 +957,7 @@ func TestGitHubCopilotNeonResponsesOverChat(t *testing.T) {
 		}
 		if ojson.GetBytes(body, "stream").Bool() {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			fmt.Fprint(w, "data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\n"+terminator)
 			return
 		}
 		fmt.Fprint(w, `{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`)
@@ -976,22 +977,25 @@ func TestGitHubCopilotNeonResponsesOverChat(t *testing.T) {
 			t.Fatalf("expected Responses output text, got %s", resp.Payload)
 		}
 	})
-	t.Run("stream", func(t *testing.T) {
-		stream, err := e.ExecuteStream(t.Context(), auth, req, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var events strings.Builder
-		for chunk := range stream.Chunks {
-			if chunk.Err != nil {
-				t.Fatal(chunk.Err)
+	for _, tc := range []struct{ name, tail string }{{"explicit done", "data: [DONE]\n\n"}, {"clean EOF after stop", ""}} {
+		terminator = tc.tail
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := e.ExecuteStream(t.Context(), auth, req, opts)
+			if err != nil {
+				t.Fatal(err)
 			}
-			events.Write(chunk.Payload)
-		}
-		if !strings.Contains(events.String(), `"delta":"OK"`) || !strings.Contains(events.String(), `"type":"response.completed"`) {
-			t.Fatalf("incomplete Responses stream: %s", events.String())
-		}
-	})
+			var events strings.Builder
+			for chunk := range stream.Chunks {
+				if chunk.Err != nil {
+					t.Fatal(chunk.Err)
+				}
+				events.Write(chunk.Payload)
+			}
+			if !strings.Contains(events.String(), `"delta":"OK"`) || strings.Count(events.String(), `"type":"response.completed"`) != 1 {
+				t.Fatalf("incomplete Responses stream: %s", events.String())
+			}
+		})
+	}
 }
 
 func TestGitHubCopilotResponsesStreamPreservesSSEFraming(t *testing.T) {

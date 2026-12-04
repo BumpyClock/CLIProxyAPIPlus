@@ -440,6 +440,12 @@ func (e *GitHubCopilotExecutor) ExecuteStream(ctx context.Context, auth *cliprox
 			reporter.publishFailure(ctx)
 			out <- cliproxyexecutor.StreamChunk{Err: errScan}
 		} else {
+			// Copilot can close Chat streams after finish_reason without sending [DONE].
+			if !useResponses && from == sdktranslator.FormatOpenAIResponse && ctx.Err() == nil && helps.CanFinalizeResponseStream(param) {
+				for _, chunk := range sdktranslator.TranslateStream(ctx, to, from, req.Model, opts.OriginalRequest, body, []byte("data: [DONE]"), &param) {
+					out <- cliproxyexecutor.StreamChunk{Payload: bytes.Clone(chunk)}
+				}
+			}
 			reporter.ensurePublished(ctx)
 		}
 	}()
