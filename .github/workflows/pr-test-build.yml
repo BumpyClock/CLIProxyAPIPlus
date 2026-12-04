@@ -31,7 +31,6 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  MODELS_REPOSITORY_REF: a65f8d3e67fb8f7885b0331cbe40669e5b9359d7
 
 jobs:
   build:
@@ -46,11 +45,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Refresh models catalog
-        run: bash .github/scripts/refresh-model-catalogs.sh
+      - name: Validate models catalog
+        run: go run ./cmd/validate_codex_models --file internal/registry/models/codex_client_models.json
       - name: Build
         run: go build ./cmd/server
       - name: Test Go plugin examples
         run: bash .github/scripts/verify-go-plugin-examples.sh
       - name: Test
-        run: go test ./...
+        # Run packages sequentially (-p 1) to avoid cross-package CPU/socket contention flakes on 2-vCPU GitHub runners.
+        run: go test -p 1 ./...

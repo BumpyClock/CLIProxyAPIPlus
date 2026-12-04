@@ -39,6 +39,8 @@ func newServerExitCommand(t *testing.T, dir string, args ...string) (*exec.Cmd, 
 	t.Cleanup(cancel)
 	cmdArgs := append([]string{"-test.run=^TestServerExitHelper$", "--"}, args...)
 	command := exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+	// Bubble Tea can reopen the controlling terminal when stdin is redirected.
+	command.SysProcAttr = &serverExitProcessAttrs
 	command.Dir = dir
 	// Isolate from host store environment variables and prevent external network calls.
 	command.Env = append(os.Environ(),
@@ -113,6 +115,7 @@ func TestTUIClientFailureExitsWithFailure(t *testing.T) {
 	dir := t.TempDir()
 	configPath := writeTestServerConfig(t, dir, 18317)
 	command, stdout, stderr := newServerExitCommand(t, dir, "--config", configPath, "--tui")
+	detachControllingTTY(command)
 	errRun := command.Run()
 	if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 {
 		t.Fatalf("expected exit code 1 for TUI failure, got err=%v exit=%d\nstdout:\n%s\nstderr:\n%s",
@@ -167,6 +170,7 @@ func TestTUIStandaloneFailureExitsWithFailure(t *testing.T) {
 	dir := t.TempDir()
 	configPath := writeTestServerConfig(t, dir, port)
 	command, stdout, stderr := newServerExitCommand(t, dir, "--config", configPath, "--tui", "--standalone", "--local-model")
+	detachControllingTTY(command)
 	errRun := command.Run()
 	if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 {
 		t.Fatalf("expected exit code 1 for standalone TUI failure, got err=%v exit=%d\nstdout:\n%s\nstderr:\n%s",
