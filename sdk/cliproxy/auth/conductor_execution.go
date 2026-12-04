@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -3103,35 +3102,6 @@ func withHomeRetryRound(opts cliproxyexecutor.Options, retryRound int) cliproxye
 	return opts
 }
 
-func withHomeExcludedAuthIDs(opts cliproxyexecutor.Options, tried map[string]struct{}) cliproxyexecutor.Options {
-	meta := make(map[string]any, len(opts.Metadata)+1)
-	for key, value := range opts.Metadata {
-		meta[key] = value
-	}
-	excluded := make(map[string]struct{})
-	for _, authID := range homeExcludedAuthIDsFromMetadata(meta) {
-		excluded[authID] = struct{}{}
-	}
-	delete(meta, legacyRequestExcludedAuthIDsMetadataKey)
-	for authID := range tried {
-		if authID = strings.TrimSpace(authID); authID != "" {
-			excluded[authID] = struct{}{}
-		}
-	}
-	if len(excluded) == 0 {
-		delete(meta, ExcludedAuthIDsMetadataKey)
-	} else {
-		ids := make([]string, 0, len(excluded))
-		for authID := range excluded {
-			ids = append(ids, authID)
-		}
-		sort.Strings(ids)
-		meta[ExcludedAuthIDsMetadataKey] = ids
-	}
-	opts.Metadata = meta
-	return opts
-}
-
 func homeAuthCountFromMetadata(meta map[string]any) int {
 	if len(meta) == 0 {
 		return 1
@@ -3151,54 +3121,6 @@ func homeAuthCountFromMetadata(meta map[string]any) int {
 		}
 	}
 	return 1
-}
-
-func homeExcludedAuthIDsFromMetadata(meta map[string]any) []string {
-	if len(meta) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	ids := make([]string, 0)
-	appendID := func(value string) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return
-		}
-		if _, exists := seen[value]; exists {
-			return
-		}
-		seen[value] = struct{}{}
-		ids = append(ids, value)
-	}
-	for _, key := range []string{ExcludedAuthIDsMetadataKey, legacyRequestExcludedAuthIDsMetadataKey} {
-		switch values := meta[key].(type) {
-		case []string:
-			for _, value := range values {
-				appendID(value)
-			}
-		case []any:
-			for _, value := range values {
-				if text, okText := value.(string); okText {
-					appendID(text)
-				}
-			}
-		case map[string]struct{}:
-			for value := range values {
-				appendID(value)
-			}
-		case map[string]bool:
-			for value, enabled := range values {
-				if enabled {
-					appendID(value)
-				}
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 func hasRequestedModelMetadata(meta map[string]any) bool {
@@ -4392,44 +4314,6 @@ func syncMetadataSessionToContext(ctx context.Context, metadata map[string]any) 
 	}
 	ctx = logging.WithClientRequestMetadata(ctx, clientMeta)
 	return util.WithSessionID(ctx, clientMeta.SessionID)
-}
-
-// Older SDK callers may still send the fork's request exclusion key on the wire.
-const legacyRequestExcludedAuthIDsMetadataKey = "request_excluded_auth_ids"
-
-func extractExcludedAuthIDs(meta map[string]any) map[string]struct{} {
-	excluded := make(map[string]struct{})
-	for _, key := range []string{cliproxyexecutor.ExcludedAuthIDsMetadataKey, legacyRequestExcludedAuthIDsMetadataKey} {
-		switch v := meta[key].(type) {
-		case map[string]struct{}:
-			for id := range v {
-				excluded[id] = struct{}{}
-			}
-		case []string:
-			for _, id := range v {
-				excluded[id] = struct{}{}
-			}
-		}
-	}
-	return excluded
-}
-
-func withExcludedAuthIDs(opts cliproxyexecutor.Options, tried map[string]struct{}) cliproxyexecutor.Options {
-	if len(tried) == 0 {
-		return opts
-	}
-	meta := make(map[string]any, len(opts.Metadata)+1)
-	for k, v := range opts.Metadata {
-		meta[k] = v
-	}
-	excluded := extractExcludedAuthIDs(meta)
-	for id := range tried {
-		excluded[id] = struct{}{}
-	}
-	delete(meta, legacyRequestExcludedAuthIDsMetadataKey)
-	meta[cliproxyexecutor.ExcludedAuthIDsMetadataKey] = excluded
-	opts.Metadata = meta
-	return opts
 }
 
 func (m *Manager) resetRecoveredExclusions(tried, preserve map[string]struct{}, failedStatuses ...int) map[string]struct{} {

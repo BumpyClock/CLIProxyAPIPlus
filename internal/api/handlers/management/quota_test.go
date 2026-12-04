@@ -30,7 +30,7 @@ func registerQuotaAuths(t *testing.T, auths ...*coreauth.Auth) *Handler {
 func fakeGitHubAPI(t *testing.T) *[]string {
 	t.Helper()
 	var seen []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	useGitHubAPIFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.URL.Path+" "+r.Header.Get("Authorization"))
 		if r.URL.Path != "/copilot_internal/user" {
 			w.WriteHeader(http.StatusNotFound)
@@ -38,18 +38,24 @@ func fakeGitHubAPI(t *testing.T) *[]string {
 		}
 		_, _ = w.Write([]byte(`{"copilot_plan":"individual","quota_snapshots":{"chat":{"remaining":7}}}`))
 	}))
+	return &seen
+}
+
+func useGitHubAPIFixture(t *testing.T, handler http.Handler) {
+	t.Helper()
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	prev := copilotGitHubAPIBaseURL
 	copilotGitHubAPIBaseURL = server.URL
 	t.Cleanup(func() { copilotGitHubAPIBaseURL = prev })
-	return &seen
 }
 
 func TestCopilotQuotaRoutesGitHubTokenPerCredentialKind(t *testing.T) {
 	native := &coreauth.Auth{ID: "native", Provider: "copilot", Metadata: map[string]any{"access_token": "copilot-session", "refresh_token": "gho_native"}}
 	legacy := &coreauth.Auth{ID: "legacy", Provider: "github-copilot", Metadata: map[string]any{"access_token": "gho_legacy"}}
+	legacyAlias := &coreauth.Auth{ID: "legacy-alias", Provider: "github", Metadata: map[string]any{"access_token": "gho_alias"}}
 	nativeNoGitHub := &coreauth.Auth{ID: "native-empty", Provider: "copilot", Metadata: map[string]any{"access_token": "copilot-session"}}
-	h := registerQuotaAuths(t, native, legacy, nativeNoGitHub)
+	h := registerQuotaAuths(t, native, legacy, legacyAlias, nativeNoGitHub)
 	router := gin.New()
 	router.GET("/v8", h.GetCopilotQuotaV8)
 	router.GET("/v0", h.GetCopilotQuota)
@@ -61,6 +67,7 @@ func TestCopilotQuotaRoutesGitHubTokenPerCredentialKind(t *testing.T) {
 		{"/v0?auth_index=" + native.Index, "Bearer gho_native", http.StatusOK},
 		{"/v8?auth_index=" + legacy.Index, "Bearer gho_legacy", http.StatusOK},
 		{"/v0?auth_index=" + legacy.Index, "Bearer gho_legacy", http.StatusOK},
+		{"/v8?auth_index=" + legacyAlias.Index, "Bearer gho_alias", http.StatusOK},
 		{"/v8?auth_index=" + nativeNoGitHub.Index, "", http.StatusBadRequest},
 		{"/v8?auth_index=unknown", "", http.StatusNotFound},
 		{"/v8", "", http.StatusBadRequest},
@@ -104,18 +111,61 @@ func TestCopilotTokenEnrichmentOnlyTrustsGitHubAPI(t *testing.T) {
 	if out.Body != tokenBody.Body || len(*seen) != 0 {
 		t.Fatalf("untrusted URL enriched: body %s calls %v", out.Body, *seen)
 	}
+	trustedURL := copilotGitHubAPIBaseURL + "/copilot_internal/v2/token"
+	other := &coreauth.Auth{ID: "other", Provider: "gemini", Metadata: map[string]any{"access_token": "fixture-token"}}
+	if out = h.enrichCopilotTokenResponse(context.Background(), tokenBody, other, trustedURL); out.Body != tokenBody.Body || len(*seen) != 0 {
+		t.Fatal("non-Copilot credential triggered quota enrichment")
+	}
+	nullBody := apiCallResponse{StatusCode: http.StatusOK, Body: "null"}
+	if out = h.enrichCopilotTokenResponse(context.Background(), nullBody, native, trustedURL); out.Body != nullBody.Body || len(*seen) != 0 {
+		t.Fatal("null token response triggered quota enrichment")
+	}
 	for _, tc := range []struct {
 		auth *coreauth.Auth
 		want string
 	}{{legacy, "Bearer gho_legacy"}, {native, "Bearer gho_native"}} {
 		*seen = nil
-		out = h.enrichCopilotTokenResponse(context.Background(), tokenBody, tc.auth, copilotGitHubAPIBaseURL+"/copilot_internal/v2/token")
+		out = h.enrichCopilotTokenResponse(context.Background(), tokenBody, tc.auth, trustedURL)
 		if len(*seen) != 1 || (*seen)[0] != "/copilot_internal/user "+tc.want {
 			t.Fatalf("%s: calls %v, want %q", tc.auth.ID, *seen, tc.want)
 		}
 		if !strings.Contains(out.Body, `"copilot_plan":"individual"`) {
 			t.Fatalf("%s: not enriched: %s", tc.auth.ID, out.Body)
 		}
+	}
+}
+
+func TestCopilotTokenEnrichmentProjectsLimitedQuotas(t *testing.T) {
+	auth := &coreauth.Auth{ID: "legacy", Provider: "github-copilot", Metadata: map[string]any{"access_token": "fixture-token"}}
+	h := registerQuotaAuths(t, auth)
+	useGitHubAPIFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"copilot_plan":"free",
+			"limited_user_reset_date":"2027-01-01",
+			"monthly_quotas":{"chat":80,"completions":40},
+			"limited_user_quotas":{"chat":20}
+		}`))
+	}))
+
+	token := apiCallResponse{StatusCode: http.StatusOK, Body: `{"token":"fixture-session"}`}
+	out := h.enrichCopilotTokenResponse(context.Background(), token, auth, copilotGitHubAPIBaseURL+"/copilot_internal/v2/token")
+	var got struct {
+		Token string `json:"token"`
+		CopilotUsageResponse
+	}
+	if err := json.Unmarshal([]byte(out.Body), &got); err != nil {
+		t.Fatal(err)
+	}
+	wantQuotas := QuotaSnapshots{
+		Chat:                QuotaDetail{QuotaID: "chat", Entitlement: 80, Remaining: 20, QuotaRemaining: 20, PercentRemaining: 25},
+		Completions:         QuotaDetail{QuotaID: "completions", Entitlement: 40, Remaining: 40, QuotaRemaining: 40, PercentRemaining: 100},
+		PremiumInteractions: QuotaDetail{QuotaID: "premium_interactions"},
+	}
+	if got.QuotaSnapshots != wantQuotas {
+		t.Fatalf("quota snapshots = %+v, want %+v", got.QuotaSnapshots, wantQuotas)
+	}
+	if got.Token != "fixture-session" || got.CopilotPlan != "free" || got.QuotaResetDate != "2027-01-01" {
+		t.Fatalf("unexpected enrichment: %s", out.Body)
 	}
 }
 

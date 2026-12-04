@@ -41,6 +41,7 @@ const (
 	// PinnedAuthMetadataKey locks execution to a specific auth ID.
 	PinnedAuthMetadataKey = "pinned_auth_id"
 	// ExcludedAuthIDsMetadataKey excludes specific auth IDs from selection for the current attempt.
+	// Provide a list of IDs, a set, or a map with true for each excluded ID.
 	ExcludedAuthIDsMetadataKey = "excluded_auth_ids"
 	// SelectionExcludedAuthIDsMetadataKey excludes caller-specified auth IDs from selection.
 	// Deprecated: Use ExcludedAuthIDsMetadataKey.

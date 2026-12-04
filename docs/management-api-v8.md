@@ -197,7 +197,7 @@ retain the corresponding business operation's fields.
 | `/credentials/fields` | PATCH | Change credential fields. |
 | `/credentials/refresh` | POST | Refresh credentials. |
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
-| `/credentials/quota/copilot?auth_index=<index>` | GET | Read the selected GitHub Copilot credential's provider quota. An unknown index returns 404 instead of selecting another credential. Native `copilot` credentials call GitHub with the stored GitHub OAuth token (`refresh_token`), legacy `github-copilot` credentials with `access_token`. GitHub tokens are sent only to `https://api.github.com` and never appear in responses. |
+| `/credentials/quota/copilot?auth_index=<index>` | GET | Read the selected GitHub Copilot credential's provider quota. An unknown index returns 404 instead of selecting another credential. Native `copilot` credentials call GitHub with the stored GitHub OAuth token (`refresh_token`). Legacy `github-copilot` and `github` credentials use `access_token`. GitHub tokens are sent only to `https://api.github.com` and never appear in responses. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |
 | `/oauth/import?provider=gitlab` | POST | Import a GitLab personal access token as JSON `personal_access_token` with optional `base_url`. |
 | `/oauth/import?provider=iflow` | POST | Import an iFlow credential from a JSON `cookie`. |
@@ -399,6 +399,9 @@ terminal polling errors; completing one login does not complete another pending
 login for the same provider.
 For example, `GET /v0/management/codex-auth-url` and
 `GET /v8/management/oauth/auth-url?provider=codex` start the same login flow.
+
+Legacy API call quota enrichment applies to GitHub Copilot credentials and JSON
+object responses from the GitHub token endpoint.
 
 Legacy flat configuration endpoints such as `/debug`, `/request-retry`, and
 `/codex-api-key` exist under `/v0/management` only.

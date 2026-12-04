@@ -205,8 +205,8 @@ func TestOuterRetryExclusions_PreservesCallerSuppliedExclusions(t *testing.T) {
 	req := cliproxyexecutor.Request{Model: model}
 	opts := cliproxyexecutor.Options{
 		Metadata: map[string]any{
-			cliproxyexecutor.ExcludedAuthIDsMetadataKey: map[string]struct{}{ids[0]: {}},
-			"request_excluded_auth_ids":                 []string{ids[1]},
+			cliproxyexecutor.ExcludedAuthIDsMetadataKey: map[string]bool{ids[0]: true, ids[2]: false},
+			"request_excluded_auth_ids":                 []any{ids[1], 42},
 		},
 	}
 
