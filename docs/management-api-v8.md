@@ -197,7 +197,7 @@ retain the corresponding business operation's fields.
 | `/credentials/fields` | PATCH | Change credential fields. |
 | `/credentials/refresh` | POST | Refresh credentials. |
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
-| `/credentials/quota/copilot?auth_index=<index>` | GET | Read the selected GitHub Copilot credential's provider quota. An unknown index returns 404 instead of selecting another credential. |
+| `/credentials/quota/copilot?auth_index=<index>` | GET | Read the selected GitHub Copilot credential's provider quota. An unknown index returns 404 instead of selecting another credential. Native `copilot` credentials call GitHub with the stored GitHub OAuth token (`refresh_token`), legacy `github-copilot` credentials with `access_token`. GitHub tokens are sent only to `https://api.github.com` and never appear in responses. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |
 | `/oauth/import?provider=gitlab` | POST | Import a GitLab personal access token as JSON `personal_access_token` with optional `base_url`. |
 | `/oauth/import?provider=iflow` | POST | Import an iFlow credential from a JSON `cookie`. |

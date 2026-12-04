@@ -1358,18 +1358,42 @@ func (h *Handler) GetCopilotQuotaV8(c *gin.Context) {
 	h.writeCopilotQuota(c, auth, false)
 }
 
-func (h *Handler) writeCopilotQuota(c *gin.Context, auth *coreauth.Auth, includeUpstreamErrorBody bool) {
-	token, tokenErr := h.resolveTokenForAuth(c.Request.Context(), auth, "")
-	if tokenErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to refresh copilot token"})
-		return
+// copilotGitHubAPIBaseURL is the only origin trusted with GitHub OAuth tokens.
+// Tests override it with a fixture server.
+var copilotGitHubAPIBaseURL = "https://api.github.com"
+
+// copilotGitHubToken returns the GitHub OAuth token for a Copilot credential.
+// Native "copilot" auths store the short-lived Copilot session token in
+// access_token and the GitHub OAuth token in refresh_token. Legacy
+// "github-copilot"/"github" auths store the GitHub OAuth token in access_token.
+func copilotGitHubToken(auth *coreauth.Auth) string {
+	if auth == nil {
+		return ""
 	}
+	if strings.EqualFold(strings.TrimSpace(auth.Provider), "copilot") {
+		v, _ := auth.Metadata["refresh_token"].(string)
+		return strings.TrimSpace(v)
+	}
+	return tokenValueForAuth(auth)
+}
+
+// isTrustedCopilotGitHubURL reports whether u targets the trusted GitHub API origin.
+func isTrustedCopilotGitHubURL(u *url.URL) bool {
+	trusted, errParse := url.Parse(copilotGitHubAPIBaseURL)
+	if errParse != nil || u == nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, trusted.Scheme) && strings.EqualFold(u.Host, trusted.Host)
+}
+
+func (h *Handler) writeCopilotQuota(c *gin.Context, auth *coreauth.Auth, includeUpstreamErrorBody bool) {
+	token := copilotGitHubToken(auth)
 	if token == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "copilot token not found"})
 		return
 	}
 
-	apiURL := "https://api.github.com/copilot_internal/user"
+	apiURL := copilotGitHubAPIBaseURL + "/copilot_internal/user"
 	req, errNewRequest := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, apiURL, nil)
 	if errNewRequest != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
@@ -1477,23 +1501,16 @@ func (h *Handler) enrichCopilotTokenResponse(ctx context.Context, response apiCa
 		return response
 	}
 
-	// Get the GitHub token to call the copilot_internal/user endpoint
-	token, tokenErr := h.resolveTokenForAuth(ctx, auth, "")
-	if tokenErr != nil {
-		log.WithError(tokenErr).Debug("enrichCopilotTokenResponse: failed to resolve token")
+	// Only the trusted GitHub API origin may receive the GitHub OAuth token.
+	parsedURL, errParse := url.Parse(originalURL)
+	if errParse != nil || !isTrustedCopilotGitHubURL(parsedURL) {
 		return response
 	}
+	token := copilotGitHubToken(auth)
 	if token == "" {
 		return response
 	}
 
-	// Fetch quota information from /copilot_internal/user
-	// Derive the base URL from the original token request to support proxies and test servers
-	parsedURL, errParse := url.Parse(originalURL)
-	if errParse != nil {
-		log.WithError(errParse).Debug("enrichCopilotTokenResponse: failed to parse URL")
-		return response
-	}
 	quotaURL := fmt.Sprintf("%s://%s/copilot_internal/user", parsedURL.Scheme, parsedURL.Host)
 
 	req, errNewRequest := http.NewRequestWithContext(ctx, http.MethodGet, quotaURL, nil)
