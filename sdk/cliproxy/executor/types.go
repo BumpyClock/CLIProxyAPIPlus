@@ -42,6 +42,9 @@ const (
 	PinnedAuthMetadataKey = "pinned_auth_id"
 	// ExcludedAuthIDsMetadataKey excludes specific auth IDs from selection for the current attempt.
 	ExcludedAuthIDsMetadataKey = "excluded_auth_ids"
+	// SelectionExcludedAuthIDsMetadataKey excludes caller-specified auth IDs from selection.
+	// Deprecated: Use ExcludedAuthIDsMetadataKey.
+	SelectionExcludedAuthIDsMetadataKey = ExcludedAuthIDsMetadataKey
 	// SelectionIDMetadataKey stores the per-selection ID generated for a plugin scheduler pick.
 	SelectionIDMetadataKey = "selection_id"
 	// SelectedAuthMetadataKey stores the auth ID selected by the scheduler.

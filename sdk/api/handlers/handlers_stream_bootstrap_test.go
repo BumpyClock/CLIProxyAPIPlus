@@ -513,6 +513,44 @@ func registerBootstrapExecutor(t *testing.T, executor *bootstrapStreamExecutor) 
 	return NewBaseAPIHandlers(&sdkconfig.SDKConfig{Streaming: sdkconfig.StreamingConfig{BootstrapRetries: 1}}, manager), manager
 }
 
+func TestExecuteStreamWithAuthManager_ExcludesReplayCredential(t *testing.T) {
+	executor := &bootstrapStreamExecutor{stream: func(_ context.Context, _ int) (*coreexecutor.StreamResult, error) {
+		chunks := make(chan coreexecutor.StreamChunk, 1)
+		chunks <- coreexecutor.StreamChunk{Payload: []byte("ok")}
+		close(chunks)
+		return &coreexecutor.StreamResult{Chunks: chunks}, nil
+	}}
+	handler, _ := registerBootstrapExecutor(t, executor)
+	const model = "bootstrap-model"
+	raw := []byte(`{"model":"bootstrap-model"}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = WithExcludedAuthIDs(ctx, []string{"bootstrap-auth"})
+	var selected string
+	ctx = WithSelectedAuthIDCallback(ctx, func(id string) { selected = id })
+	if !handler.HasAlternativeExecutionTarget(ctx, "openai", model, raw, "bootstrap-auth-retry") {
+		t.Fatal("replay probe should clear the previous attempt's exclusions")
+	}
+	if selected != "" || executor.Calls() != 0 {
+		t.Fatalf("replay probe executed or published a selection: selected=%q calls=%d", selected, executor.Calls())
+	}
+
+	data, _, errs := handler.ExecuteStreamWithAuthManager(ctx, "openai", model, raw, "")
+	if data == nil {
+		t.Fatalf("no stream: %v", <-errs)
+	}
+	var payload []byte
+	for chunk := range data {
+		payload = append(payload, chunk...)
+	}
+	for msg := range errs {
+		t.Fatalf("unexpected stream error: %v", msg)
+	}
+	if string(payload) != "ok" || selected != "bootstrap-auth-retry" || executor.Calls() != 1 {
+		t.Fatalf("stream used wrong credential: payload=%q selected=%q calls=%d", payload, selected, executor.Calls())
+	}
+}
+
 func TestExecuteStreamWithAuthManager_RetriesAfterDroppedBootstrapPayload(t *testing.T) {
 	executor := &bootstrapStreamExecutor{stream: func(_ context.Context, call int) (*coreexecutor.StreamResult, error) {
 		chunks := make(chan coreexecutor.StreamChunk, 2)

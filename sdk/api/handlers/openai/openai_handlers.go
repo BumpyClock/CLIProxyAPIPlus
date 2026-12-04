@@ -1159,6 +1159,16 @@ func sanitizeOpenAIStrictErrorMessage(errMsg *interfaces.ErrorMessage) *interfac
 	safe.StatusCode = status
 	safe.DirectResponse = false
 	safe.Body = nil
+	// A trusted deadline may yield no header after expiry or an exhausted Home round.
+	// Suppress the raw header before replacing the error that carries this decision.
+	if len(safe.Addon) > 0 && coreauth.HasTrustedRetryDeadline(errMsg.Error) {
+		safe.Addon = safe.Addon.Clone()
+		for key := range safe.Addon {
+			if strings.EqualFold(key, "Retry-After") {
+				delete(safe.Addon, key)
+			}
+		}
+	}
 	if _, sanitized := errMsg.Error.(*openAIStreamSanitizedError); errMsg.Error != nil && !sanitized {
 		safe.Error = &openAIStreamSanitizedError{
 			message:      openAIStreamErrorText(errMsg.Error.Error(), status),

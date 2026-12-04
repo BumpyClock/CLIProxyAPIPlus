@@ -1431,17 +1431,8 @@ func (h *OpenAIAPIHandler) streamRoutedImages(c *gin.Context, imageReq []byte, i
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
-				// Stream closed without data. Surface a buffered pending error
-				// before committing SSE headers, so a failed upstream never
-				// looks like a successful empty stream.
-				if pErr, pending := handlers.PendingStreamError(errChan); pending {
-					h.WriteErrorResponse(c, pErr)
-					cliCancel(pErr.Error)
-					return
-				}
-				// Clean close. Send headers and done.
 				stopKeepAlive()
-				if errMsg, hasPendingError := handlers.PendingStreamError(errChan); hasPendingError {
+				if errMsg, pending := handlers.PendingStreamError(errChan); pending {
 					if streamStarted {
 						writeImagesStreamErrorEvent(c, errMsg)
 						flusher.Flush()
@@ -1602,17 +1593,8 @@ func (h *OpenAIAPIHandler) streamOpenAICompatImages(c *gin.Context, compatReq []
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
-				// Stream closed without data. Surface a buffered pending error
-				// before committing SSE headers, so a failed upstream never
-				// looks like a successful empty stream.
-				if pErr, pending := handlers.PendingStreamError(errChan); pending {
-					h.WriteErrorResponse(c, pErr)
-					cliCancel(pErr.Error)
-					return
-				}
-				// Clean close. Send headers and done.
 				stopKeepAlive()
-				if errMsg, hasPendingError := handlers.PendingStreamError(errChan); hasPendingError {
+				if errMsg, pending := handlers.PendingStreamError(errChan); pending {
 					if streamStarted {
 						writeImagesStreamErrorEvent(c, errMsg)
 						flusher.Flush()
@@ -2096,17 +2078,8 @@ func (h *OpenAIAPIHandler) streamImagesFromResponses(c *gin.Context, responsesRe
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
-				// Stream closed without data. Surface a buffered pending error
-				// before committing SSE headers, so a failed upstream never
-				// looks like a successful empty stream.
-				if pErr, pending := handlers.PendingStreamError(errChan); pending {
-					h.WriteErrorResponse(c, pErr)
-					cliCancel(pErr.Error)
-					return
-				}
-				// Clean close. Send headers and done.
 				stopKeepAlive()
-				if errMsg, hasPendingError := handlers.PendingStreamError(errChan); hasPendingError {
+				if errMsg, pending := handlers.PendingStreamError(errChan); pending {
 					if streamStarted {
 						writeImagesStreamErrorEvent(c, errMsg)
 						flusher.Flush()
