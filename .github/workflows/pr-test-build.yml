@@ -1,7 +1,8 @@
 name: pr-test-build
 run-name: >-
   sync-validation ref=${{ inputs.ref || github.head_ref || github.ref_name }}
-  head_sha=${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+  head_sha=${{ inputs.head_sha || github.event.pull_request.head.sha
+  || github.sha }}
   sync_pr=${{ inputs.sync_pr || github.event.pull_request.number || 'none' }}
   upstream_sha=${{ inputs.upstream_sha || 'none' }}
 
@@ -39,18 +40,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+          ref: >-
+            ${{ inputs.head_sha || github.event.pull_request.head.sha
+            || github.sha }}
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
           cache: true
       - name: Validate models catalog
-        run: go run ./cmd/validate_codex_models --file internal/registry/models/codex_client_models.json
+        run: >-
+          go run ./cmd/validate_codex_models
+          --file internal/registry/models/codex_client_models.json
       - name: Build
         run: go build ./cmd/server
       - name: Test Go plugin examples
         run: bash .github/scripts/verify-go-plugin-examples.sh
       - name: Test
-        # Run packages sequentially (-p 1) to avoid cross-package CPU/socket contention flakes on 2-vCPU GitHub runners.
+        # Avoid cross-package socket and CPU contention on two-core runners.
         run: go test -p 1 ./...

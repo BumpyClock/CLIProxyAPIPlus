@@ -55,9 +55,11 @@ jobs:
     steps:
       - name: Resolve build ref
         id: ref
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          REF="${{ inputs.tag }}"
-          if [ -z "${REF}" ]; then REF="${GITHUB_REF_NAME}"; fi
+          REF="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          git check-ref-format "refs/tags/$REF"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
@@ -68,6 +70,8 @@ jobs:
 
       - name: Resolve latest release tag
         id: latest
+        env:
+          REQUESTED_REF: ${{ steps.ref.outputs.ref }}
         run: |
           LATEST_FORK_TAG=""
           while IFS= read -r tag; do
@@ -77,11 +81,11 @@ jobs:
             fi
           done < <(git tag -l --sort=-version:refname)
           if [[ -z "${LATEST_FORK_TAG}" ]]; then
-            echo "Error: no numeric release tag found matching ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$" >&2
+            echo 'Expected a release tag named vX.Y.Z or vX.Y.Z-N.' >&2
             exit 1
           fi
           echo "tag=${LATEST_FORK_TAG}" >> "$GITHUB_OUTPUT"
-          if [ "${{ steps.ref.outputs.ref }}" = "${LATEST_FORK_TAG}" ]; then
+          if [ "${REQUESTED_REF}" = "${LATEST_FORK_TAG}" ]; then
             echo "is_latest=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_latest=false" >> "$GITHUB_OUTPUT"
@@ -91,10 +95,12 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Validate models catalog
-        run: go run ./cmd/validate_codex_models --file internal/registry/models/codex_client_models.json
+        run: >-
+          go run ./cmd/validate_codex_models
+          --file internal/registry/models/codex_client_models.json
 
       - name: Verify requested image commit
         if: inputs.commit != ''
@@ -108,7 +114,8 @@ jobs:
           platforms: arm64
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        uses: >-
+          docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Login to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
@@ -140,7 +147,7 @@ jobs:
         run: |
           GHCR_IMG="${GHCR_REGISTRY}/${GHCR_IMAGE_NAME}"
           GHCR_IMG_LC="$(echo "${GHCR_IMG}" | tr '[:upper:]' '[:lower:]')"
-          DOCKERHUB_IMG_LC="$(echo "${DOCKERHUB_IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')"
+          DOCKERHUB_IMG_LC="${DOCKERHUB_IMAGE_NAME,,}"
           {
             echo "ghcr_ref=${GHCR_IMG_LC}"
             echo "dockerhub_ref=${DOCKERHUB_IMG_LC}"
@@ -148,8 +155,9 @@ jobs:
 
       - name: Build metadata
         id: meta
+        env:
+          VERSION: ${{ steps.ref.outputs.ref }}
         run: |
-          VERSION="${{ steps.ref.outputs.ref }}"
           COMMIT="$(git rev-parse --short HEAD)"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           {
@@ -216,7 +224,8 @@ jobs:
               echo "Pull: \`docker pull ${DOCKERHUB_REF}:${VERSION}\`"
             else
               echo
-              echo "Docker Hub skipped: configure \`DOCKERHUB_TOKEN\` to publish \`${DOCKERHUB_REF}\`. Set \`DOCKERHUB_USERNAME\` only if the login account is not \`kaitranntt\`."
+              echo "Docker Hub skipped. Set \`DOCKERHUB_TOKEN\` to publish."
+              echo 'Set `DOCKERHUB_USERNAME` for a non-default login.'
               echo
               echo "Pull: \`docker pull ${GHCR_REF}:${VERSION}\`"
             fi
